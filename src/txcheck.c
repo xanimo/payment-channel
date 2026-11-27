@@ -391,14 +391,14 @@ static int p2sh_script_for(const pc_channel *ch, unsigned char out[23])
     return 1;
 }
 
-/* Whether the pinned koinu can sign a payment spending an output of this
-   transaction. kw_psbt_sign reads it with kw_tx_parse at v0.5.0, whose limits
-   are the wallet's own rather than consensus, so a funding over them opens a
-   channel bob can invoice on and alice can never pay on. koinu 117660c reads
-   only the output being spent and drops the input limit, at which point this
-   becomes pc's own answer to how large an opening it will take. The refund
-   does not ask: by then the transaction is on chain and the only question is
-   which output is hers. */
+/* Whether pc will open a channel against this transaction.
+   This was koinu's limit while kw_psbt_sign read the whole funding with
+   kw_tx_parse: over KW_TX_MAX_IN inputs and Bob could invoice on a channel
+   Alice could never pay on. koinu v0.6.0 reads only the output being spent, so
+   the number is pc's own and PC_MAX_FUNDING_INPUTS is set above what the wire
+   can carry, leaving the field size to do the refusing.
+   The refund does not ask: by then the transaction is on chain and the only
+   question is which output is hers. */
 pc_result pc_tx_funding_signable(const char *raw_tx_hex)
 {
     if (!raw_tx_hex) return PC_ERR_ARG;
@@ -411,7 +411,7 @@ pc_result pc_tx_funding_signable(const char *raw_tx_hex)
         rdr r = { buf, hl / 2, 0, 0 };
         rd_u(&r, 4);
         uint64_t nin = rd_varint(&r);
-        if (!r.bad && nin > 0 && nin <= KW_TX_MAX_IN) rc = PC_OK;
+        if (!r.bad && nin > 0 && nin <= PC_MAX_FUNDING_INPUTS) rc = PC_OK;
     }
     free(buf);
     return rc;

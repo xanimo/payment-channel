@@ -236,9 +236,19 @@ pc_result pc_redeem_parse(const char *redeem_hex, char alice_pubkey_hex[PUBKEYHE
  * Bob is told a funding transaction, not an outpoint: which output funds the
  * channel is a fact about the transaction, so he works it out rather than
  * trusting it. */
-/* Whether the pinned koinu can sign a payment against an output of this
-   transaction. The opening asks it; the refund does not, because by then the
-   funding is on chain and the only question left is which output is hers. */
+/* How many inputs a funding may have for pc to open a channel against it.
+   This was koinu's limit while kw_psbt_sign read the whole funding with
+   kw_tx_parse; v0.6.0 reads only the output being spent, so it is pc's own
+   number now. The wire is the real constraint: a funding travels in a
+   PC_MAX_PSBT_HEX field, which is 8192 bytes, and a minimal input is 41, so at
+   most 199 can reach Bob however large this is. It is set above that so the
+   refusal a customer meets is the field size rather than a count, and so a
+   wallet that gathered coins is not turned away for gathering them. */
+#define PC_MAX_FUNDING_INPUTS 256
+
+/* Whether pc will open a channel against this transaction. The opening asks
+   it; the refund does not, because by then the funding is on chain and the
+   only question left is which output is hers. */
 pc_result pc_tx_funding_signable(const char *raw_tx_hex);
 
 pc_result pc_tx_find_channel_output(const pc_channel *ch, const char *raw_tx_hex,
