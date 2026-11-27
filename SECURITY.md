@@ -57,13 +57,16 @@ against, not because any particular backend is known to be wrong.
 
 a filter backend carries one more assumption that the merkle and work checks do
 not cover, and `--daemon` is a filter backend. koinu checks a filter-header
-chain against anchors compiled into chainparams, 644 of them every 10000 blocks
-to 6430000 and a last at 6432061, so a peer serving a different filter set is
-caught at the first anchor it crosses. above the last one the base is that
-peer's word. a peer that omits the block a spend landed in has bob told the
-funding is unspent when it is not, which is the direction that costs him: he
-opens against an outpoint already gone. mainnet is above 6432061 now, so this
-is the operating range rather than a corner of it.
+chain against anchors compiled into chainparams, 648 of them at the pinned
+v0.6.0, every 10000 blocks to 6470000 and a last at 6474774, so a peer serving
+a different filter set is caught at the first anchor it crosses. above the last
+one the base is that peer's word. a peer that omits the block a spend landed in
+has bob told the funding is unspent when it is not, which is the direction that
+costs him: he opens against an outpoint already gone. the window is the blocks
+mined since the tag, so it is narrow on the day a release lands and widens
+until the next one, and the chain is always inside it rather than beyond it.
+count the table rather than trusting this line: the anchors move every release
+and the number above is the one in the koinu the submodule points at.
 
 what makes it tolerable is that `--daemon` points at a kwd the operator runs,
 and trusting your own node is the assumption anyway. it stops being tolerable
