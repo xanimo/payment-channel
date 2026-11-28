@@ -145,5 +145,51 @@ check "a funding with 18 outputs refunds" \
       "$([ "$(refund "$WORK/wide.hex")" = 1 ] && echo yes || echo no)"
 sed 's/^/      /' "$WORK/refund.err" | head -1
 
+# From a third pass. Since 0797453 the opening bounds a funding by 256 inputs and
+# leaves its size to "the field", which is PC_MAX_PSBT_HEX: 8192 bytes of psbt.
+# Three psbts are held in that many bytes and each carries the whole funding:
+# the opening, the payment, which adds two outputs and alice's signature, and
+# with --sign-cmd the one the signer hands back, which adds bob's. So the size
+# the opening fits is larger than the size a payment fits, and a funding
+# between the two opens a channel nobody can pay on. In gathered coins that is
+# 53 ordinary inputs, and 52 when bob's key is in a signer.
+echo "a funding transaction near the size of the field:"
+sized() {   # how many 41-byte inputs -> $WORK/sized.hex
+    local hex="${F:0:8}$(printf '%02x' "$1")" i
+    for i in $(seq 1 "$1"); do hex="$hex$(printf '%02x' "$i")${F:12:80}"; done
+    printf '%s' "$hex${F:92}" > "$WORK/sized.hex"
+}
+opens_and_pays() {   # port
+    ./alice --wif "$ALICE_WIF" --peer-pubkey "$BOB_PUB" --locktime "$LOCKTIME" \
+            --funding-tx "@$WORK/sized.hex" --connect "127.0.0.1:$1" \
+            --max 100.0 > "$WORK/alice.log" 2>&1 || true
+    stop
+    OPENED=$(grep -q '^accepted' "$WORK/alice.log" && echo yes || echo no)
+    PAID=$(grep -q '^paid ' "$WORK/alice.log" && echo yes || echo no)
+    [ "$OPENED" = no ] || [ "$PAID" = yes ] && echo yes || echo no
+}
+printf '1000\n' > "$WORK/height"
+sized 185
+serve "$((PORT + 3))" --once
+check "control: 185 inputs, $(( $(wc -c < "$WORK/sized.hex") / 2 )) bytes, opens and is paid on" \
+      "$(R=$(opens_and_pays "$((PORT + 3))"); [ "$R" = yes ] && grep -q '^paid ' "$WORK/alice.log" && echo yes || echo no)"
+sized 190
+serve "$((PORT + 4))" --once
+check "190 inputs, $(( $(wc -c < "$WORK/sized.hex") / 2 )) bytes: opened only if payable" \
+      "$(opens_and_pays "$((PORT + 4))")"
+grep -E '^alice:' "$WORK/alice.log" | head -1 | sed 's/^/      /'
+# the same question with the key in a signer, three inputs smaller
+printf '%s\n' "$BOB_WIF" > "$WORK/bob.wif"; chmod 600 "$WORK/bob.wif"
+printf '#!/usr/bin/env bash\nexec %s/bob --sign --wif @%s\n' "$PWD" "$WORK/bob.wif" > "$WORK/signer"
+chmod +x "$WORK/signer"
+sized 187
+./bob --sign-cmd "$WORK/signer" --bob-pubkey "$BOB_PUB" --listen "127.0.0.1:$((PORT + 5))" \
+      --trust-peer --min-slack 100 --height-file "$WORK/height" --once --price 5.0 > "$WORK/bob.log" 2>&1 &
+BOB_PID=$!
+for _ in $(seq 1 100); do grep -q "listening" "$WORK/bob.log" 2>/dev/null && break; sleep 0.1; done
+check "187 inputs, $(( $(wc -c < "$WORK/sized.hex") / 2 )) bytes, --sign-cmd: the same" \
+      "$(opens_and_pays "$((PORT + 5))")"
+grep -E '^alice:' "$WORK/alice.log" | head -1 | sed 's/^/      /'
+
 echo
 if [ "$fail" -eq 0 ]; then echo "review ok"; else echo "review: $fail of these do not hold"; exit 1; fi

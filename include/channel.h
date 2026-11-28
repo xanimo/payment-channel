@@ -104,6 +104,7 @@ typedef enum {
     PC_ERR_NONSTANDARD,  /* an output script is not a type a node will relay   */
     PC_ERR_TX,           /* the bytes returned are not the ones that were signed */
     PC_ERR_CLOSED,       /* this channel was closed and will not reopen        */
+    PC_ERR_FUNDING_SIZE, /* too large for a payment psbt to carry it           */
     PC_ERR_LAST          /* not a code: one past the last, so a test can walk them */
 } pc_result;
 
@@ -236,15 +237,25 @@ pc_result pc_redeem_parse(const char *redeem_hex, char alice_pubkey_hex[PUBKEYHE
  * Bob is told a funding transaction, not an outpoint: which output funds the
  * channel is a fact about the transaction, so he works it out rather than
  * trusting it. */
-/* How many inputs a funding may have for pc to open a channel against it.
-   This was koinu's limit while kw_psbt_sign read the whole funding with
-   kw_tx_parse; v0.6.0 reads only the output being spent, so it is pc's own
-   number now. The wire is the real constraint: a funding travels in a
-   PC_MAX_PSBT_HEX field, which is 8192 bytes, and a minimal input is 41, so at
-   most 199 can reach Bob however large this is. It is set above that so the
-   refusal a customer meets is the field size rather than a count, and so a
-   wallet that gathered coins is not turned away for gathering them. */
-#define PC_MAX_FUNDING_INPUTS 256
+/* How large a funding pc will open a channel against, in bytes of the
+   serialized transaction.
+   Bounding the input count was wrong twice. It was koinu's limit while
+   kw_psbt_sign read the whole funding with kw_tx_parse, and when v0.6.0 stopped
+   doing that the count was replaced by "the field size does the refusing",
+   which is also wrong: three psbts carry the funding whole and each is held in
+   PC_MAX_PSBT_HEX. The opening carries it with no signatures, the payment adds
+   two outputs and Alice's, and with --sign-cmd the signer hands back one
+   carrying Bob's as well. So the size an opening fits is larger than the size a
+   payment fits, and a funding between the two opens a channel nobody can pay
+   on, which is the same defect the input bound was added to prevent.
+   The overhead below is the payment psbt minus the funding it carries: the
+   framing, the unsigned transaction, the 116-byte redeem script and two DER
+   signatures, about 478 bytes. Measured against the signer path, which is the
+   tightest: a 7702-byte funding opens and pays, 7743 opens and cannot. */
+#define PC_PAYMENT_PSBT_OVERHEAD 512
+#define PC_MAX_FUNDING_BYTES ((PC_MAX_PSBT_HEX / 2) - PC_PAYMENT_PSBT_OVERHEAD)
+_Static_assert(PC_MAX_FUNDING_BYTES > 1024,
+               "the overhead allowance has eaten the funding budget");
 
 /* Whether pc will open a channel against this transaction. The opening asks
    it; the refund does not, because by then the funding is on chain and the

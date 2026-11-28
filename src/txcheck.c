@@ -392,11 +392,10 @@ static int p2sh_script_for(const pc_channel *ch, unsigned char out[23])
 }
 
 /* Whether pc will open a channel against this transaction.
-   This was koinu's limit while kw_psbt_sign read the whole funding with
-   kw_tx_parse: over KW_TX_MAX_IN inputs and Bob could invoice on a channel
-   Alice could never pay on. koinu v0.6.0 reads only the output being spent, so
-   the number is pc's own and PC_MAX_FUNDING_INPUTS is set above what the wire
-   can carry, leaving the field size to do the refusing.
+   The question is not how many inputs it has but how large it is, because the
+   payment psbt carries the whole funding and is held in PC_MAX_PSBT_HEX along
+   with two signatures and two outputs the opening psbt does not have. See
+   PC_MAX_FUNDING_BYTES.
    The refund does not ask: by then the transaction is on chain and the only
    question is which output is hers. */
 pc_result pc_tx_funding_signable(const char *raw_tx_hex)
@@ -406,12 +405,12 @@ pc_result pc_tx_funding_signable(const char *raw_tx_hex)
     if (hl == 0 || (hl % 2) || !pc_is_hex(raw_tx_hex, hl)) return PC_ERR_ARG;
     unsigned char *buf = (unsigned char *)malloc(hl / 2);
     if (!buf) return PC_ERR_ARG;
-    pc_result rc = PC_ERR_ARG;
-    if (pc_hex_to_bin(raw_tx_hex, buf, hl / 2)) {
+    pc_result rc = hl / 2 > PC_MAX_FUNDING_BYTES ? PC_ERR_FUNDING_SIZE : PC_ERR_ARG;
+    if (hl / 2 <= PC_MAX_FUNDING_BYTES && pc_hex_to_bin(raw_tx_hex, buf, hl / 2)) {
         rdr r = { buf, hl / 2, 0, 0 };
         rd_u(&r, 4);
         uint64_t nin = rd_varint(&r);
-        if (!r.bad && nin > 0 && nin <= PC_MAX_FUNDING_INPUTS) rc = PC_OK;
+        if (!r.bad && nin > 0) rc = PC_OK;
     }
     free(buf);
     return rc;
