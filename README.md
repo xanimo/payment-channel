@@ -95,8 +95,18 @@ below invoice cumulative totals of 5, 12.5 and 30.
 
 he cannot see the chain, so the height he measures the locktime against is given
 to him, and he refuses a channel whose locktime is not at least `--min-slack`
-blocks above it. alice can refund once the locktime passes, so a channel that
-expires while bob is holding a payment is one he loses.
+blocks above it, 200 by default. alice can refund once the locktime passes, so a
+channel that expires while bob is holding a payment is one he loses.
+
+200 is chosen against a height file naming a chain that has stopped. the most
+such a file is worth is the two hours consensus lets a block be dated ahead of
+the clock plus `--height-max-age`, about 130 blocks at a block a minute, so a
+slack above that is out of its reach however convincing the file looks. bob also
+compares the file against the height the confirmation backend reports and holds
+the locktime to whichever chain is higher, which is the better check and only
+works when the two are looking at different nodes. the deployment below does not
+give that: its feed runs `dogecoin-cli` against the operator's node and its
+`--daemon` points at a kwd behind the same one. the slack is what holds there.
 
 that height has to keep being true. `--height N` is correct once, so a process
 running for a day compares locktimes to a height a day old and the margin erodes
@@ -154,7 +164,7 @@ to 6, and refuses an output whose on-chain value is not the capacity alice
 claimed.
 
     $ bob --wif $BOB_WIF --listen 127.0.0.1:9876 \
-          --min-slack 100 --height-file height.txt --state channels \
+          --min-slack 200 --height-file height.txt --state channels \
           --confirm-cmd "kw outpoint --daemon /run/kwd.sock" --min-depth 6 \
           --since-window 400 --price 5.0
 
@@ -326,7 +336,7 @@ than half of a new one.
 
     $ mkdir -p channels
     $ bob --wif $BOB_WIF --listen 127.0.0.1:9876 --trust-peer --once \
-          --height 5100000 --min-slack 100 --state channels \
+          --height 5100000 --min-slack 200 --state channels \
           --price 5.0 --price 7.5 --price 17.5
 
 `--trust-peer` and `--once` are what make this a demo rather than a deployment:

@@ -174,7 +174,8 @@ static void usage(void)
       "  a bare key is left in argv where ps can read it, so prefer @FILE.\n"
       "  --price is what each order costs, charged in the order given.\n"
       "  --height is the current chain height; Bob cannot see the chain and\n"
-      "  refuses a channel whose locktime is not --min-slack blocks above it.\n"
+      "  refuses a channel whose locktime is not --min-slack blocks above it,\n"
+      "  200 by default. see the README for why that number.\n"
       "  --max-per-ip caps live connections per source address (0 disables).\n"
       "  --confirm-cmd is what checks the funding against a chain; without it\n"
       "  Alice need never have broadcast it. Required unless --trust-peer says\n"
@@ -603,13 +604,26 @@ static int do_sweep(const char *dir, const char *height_file, unsigned max_age,
 {
     const char *why = "";
     uint32_t height = 0;
-    if (!read_height_file(height_file, max_age, &height, &why)) {
+    int height_known = read_height_file(height_file, max_age, &height, &why);
+    if (!height_known) {
         fprintf(stderr, "bob: %s: %s\n", height_file, why);
         /* A sweep that cannot read a fresh height is blind to every deadline, so
            this is the emergency, not a quiet skip. */
         if (alert_cmd) run_alert(alert_cmd, "height feed is stale or unreadable");
-        return 1;
+        /* Blind is not the same as idle. With no backend there is no other
+           account of the chain and nothing can be decided, so the pass stops as
+           it always did. With one, the confirmation answer carries a height and
+           a depth per channel, and that is enough to tell what is due. Stopping
+           here instead is how a payment is lost while the operator reads the
+           alert: the file going stale is exactly when the locktime arrives
+           unwatched. The height below is 0 until a backend says otherwise, so
+           nothing is due by the file and everything is due by the chain. */
+        if (!confirm_cmd) return 1;
+        printf("sweep    the height file is unusable, running on the "
+               "confirmation backend alone\n");
+        height = 0;
     }
+    uint32_t reported = height;   /* the highest chain anything named this pass */
 
     DIR *d = opendir(dir);
     if (!d) { fprintf(stderr, "bob: cannot read %s\n", dir); return 1; }
@@ -694,6 +708,7 @@ static int do_sweep(const char *dir, const char *height_file, unsigned max_age,
                is how the payment is lost at the locktime, and the backend has
                just said how high its own chain is. Higher only, so a backend
                behind the file cannot hold a channel back. */
+            if (ok == 1 && tip > reported) reported = tip;
             if (ok == 1 && tip > height) {
                 if (!due && (uint64_t)ch.locktime <= (uint64_t)tip + margin) {
                     printf("sweep    %s:%d the height file says %u and the "
@@ -820,8 +835,10 @@ static int do_sweep(const char *dir, const char *height_file, unsigned max_age,
     printf("sweep-status height=%u broadcast=%d confirmed=%d waiting=%d "
            "approaching=%d held=%d dead=%d undetermined=%d at_risk_koinu=%" PRIu64
            " replica=%s\n",
-           height, swept, confirmed, waiting, warning, held, dead, unknown,
+           reported, swept, confirmed, waiting, warning, held, dead, unknown,
            at_risk, replica);
+    if (!height_known)
+        printf("sweep-status height_source=backend\n");
     printf("sweep    %d broadcast, %d confirmed, %d waiting, %d approaching, "
            "%d held by a session, %d dead, %d undetermined\n",
            swept, confirmed, waiting, warning, held, dead, unknown);
@@ -847,7 +864,7 @@ static int do_sweep(const char *dir, const char *height_file, unsigned max_age,
                     "pc_sweep_at_risk_koinu %" PRIu64 "\n"
                     "pc_sweep_replica_enabled %d\n"
                     "pc_sweep_replica_stale %d\n",
-                    height, swept, confirmed, waiting, warning, held, dead,
+                    reported, swept, confirmed, waiting, warning, held, dead,
                     unknown, at_risk, replicate_cmd ? 1 : 0, replica_stale);
                 if (fclose(mf) == 0) rename(mtmp, metrics_file);
                 else unlink(mtmp);
@@ -1302,7 +1319,15 @@ int main(int argc, char **argv)
     const char *wif_arg = NULL, *listen_at = NULL;
     const char *prices[MAX_ORDERS];
     int nprices = 0;
-    uint32_t height = 0, slack = 100;
+    /* 200 rather than 100. A height file naming a chain that has stopped is
+       worth at most the two hours consensus lets a block be dated ahead plus
+       --height-max-age, about 130 blocks at a block a minute, so a slack above
+       that is out of its reach whatever the feed believes. The backend
+       cross-check is the better defence and it needs the backend and the feed
+       to be looking at different nodes, which the deployment in the README does
+       not give: its feed runs dogecoin-cli against the operator's node and its
+       --daemon points at a kwd behind the same one. This number holds there. */
+    uint32_t height = 0, slack = 200;
     const char *state_dir = NULL, *height_file = NULL, *confirm_cmd = NULL;
     int trust_peer = 0;
     const char *broadcast_cmd = NULL;

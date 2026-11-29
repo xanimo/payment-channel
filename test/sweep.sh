@@ -178,6 +178,36 @@ else
     say "and one that is not due waits, retiring nothing" "$(tail -1 "$WORK/state3b.log")"; fail=1
 fi
 
+# A height file that cannot be read used to end the pass, which is the moment a
+# locktime arrives unwatched. With a backend configured the confirmation answer
+# carries a height and a depth, and that is enough to say what is due.
+rm -rf "$WORK/state4"; mkdir -p "$WORK/state4"
+cp "$WORK/pristine" "$WORK/state4/$(basename "$(ls "$WORK"/state/*.channel)")"
+echo ok > "$CONFIRM_ANSWER"
+: > "$SENT_LOG"
+./bob --sweep --state "$WORK/state4" --height-file "$WORK/nosuchfile" \
+      --broadcast-cmd "$WORK/send" --confirm-cmd "$WORK/confirm" \
+      --sweep-margin 400000 > "$WORK/state4.log" 2>&1 || true
+if grep -q "running on the confirmation backend alone" "$WORK/state4.log" \
+   && [ -s "$SENT_LOG" ]; then
+    say "an unreadable height file still sweeps on the backend" "yes"
+else
+    say "an unreadable height file still sweeps on the backend" "$(tail -1 "$WORK/state4.log")"; fail=1
+fi
+# and with no backend there is no second account, so the pass still stops
+rm -rf "$WORK/state5"; mkdir -p "$WORK/state5"
+cp "$WORK/pristine" "$WORK/state5/$(basename "$(ls "$WORK"/state/*.channel)")"
+: > "$SENT_LOG"
+./bob --sweep --state "$WORK/state5" --height-file "$WORK/nosuchfile" \
+      --broadcast-cmd "$WORK/send" --sweep-margin 400000 \
+      > "$WORK/state5.log" 2>&1 || true
+if ! grep -q "running on the confirmation backend alone" "$WORK/state5.log" \
+   && [ ! -s "$SENT_LOG" ]; then
+    say "and with no backend it still stops" "yes"
+else
+    say "and with no backend it still stops" "swept blind"; fail=1
+fi
+
 # funding present but shallower than --min-depth is not a spent output. Folding
 # "not buried deep enough" into "gone" retired a live channel and dropped the
 # payment the moment a reorg or a raised --min-depth put its funding below the

@@ -46,7 +46,7 @@ Group=bob
 # will not scan from genesis, so kw exits 2 without a since height and bob reads
 # that as "confirmation backend failed" on every open.
 ExecStart=/usr/local/bin/bob --wif @/etc/payment-channel/bob.wif \
-    --listen 127.0.0.1:9876 --min-slack 100 \
+    --listen 127.0.0.1:9876 --min-slack 200 \
     --height-file /var/lib/payment-channel/height.txt \
     --state /var/lib/payment-channel/channels \
     --confirm-cmd "/usr/local/bin/kw outpoint --daemon /run/kwd.sock" \
