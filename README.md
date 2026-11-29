@@ -107,19 +107,34 @@ and it is refused once that tip is older than `--height-max-age` seconds, 600
 by default, or once nothing has rewritten the file for as long.
 
     $ while :; do
-          h=$(dogecoin-cli getblockcount)
-          t=$(dogecoin-cli getblockheader "$(dogecoin-cli getbestblockhash)" \
-              | python3 -c 'import json,sys; print(json.load(sys.stdin)["time"])')
-          printf '%s %s\n' "$h" "$t" > height.txt
+          b=$(dogecoin-cli getbestblockhash)
+          last=; seen=; [ -e tip.txt ] && read -r last seen < tip.txt
+          if [ "$b" != "$last" ]; then
+              seen=$(date +%s)
+              printf '%s %s\n' "$b" "$seen" > tip.txt
+          fi
+          h=$(dogecoin-cli getblockheader "$b" \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin)["height"])')
+          printf '%s %s\n' "$h" "$seen" > height.txt
           sleep 60
       done
 
-the tip's time is the point. the loop this used to give wrote only the height
+the second field is when this loop first saw that tip, by its own clock. it is
+not the block's own timestamp. the loop before this one wrote only the height
 and ran every minute whatever the node answered, so a node that had lost its
 peers produced a file with a brand new mtime holding a height the network had
-left behind, and bob opened a channel whose locktime had already passed,
-invoiced on it, and acked a payment no node would relay. a file's age says the
-feed is alive. the tip's age says the chain is.
+left behind. the loop after that wrote the block's `time`, which is better and
+still wrong: a miner chooses it, consensus takes it two hours ahead of the
+clock, and dogecoin retargets every block so a private chain of blocks dated
+five minutes apart costs about three blocks of work to keep going. a tip dated
+forward reads as fresh for as long as the date says. what no timestamp moves is
+when your own node last heard something new, which is what this writes.
+
+it has one blind spot: the first pass has no `tip.txt`, so a node that was
+already stalled when the loop started reads as current for one
+`--height-max-age`. and it is still one node's word, which is why bob takes a
+second opinion from the confirmation backend and holds the locktime to
+whichever chain is higher.
 
 he refuses to run without it unless `--once` is given, which cannot outlive its
 own number.

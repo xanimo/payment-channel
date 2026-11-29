@@ -282,11 +282,17 @@ static int read_height_file(const char *path, unsigned max_age,
         *why = "height file is not a height";
         return 0;
     }
-    /* A second field, the unix time of the tip the height belongs to. Required:
-       without it there is no way to tell a chain that has stopped from one that
-       is keeping up, and the whole point of the age check is to tell them
-       apart. A feed that cannot supply it is a feed that cannot say whether its
-       node is current. */
+    /* A second field, a unix time, required: without it there is no way to tell
+       a chain that has stopped from one that is keeping up, and telling those
+       apart is the whole point of the age check.
+       It is when the feed last saw the chain move, by the feed's own clock, and
+       deliberately not the tip block's own timestamp. A miner chooses that one,
+       consensus takes it two hours ahead, and a tip dated forward reads as
+       fresh for as long as the date says. The README's loop writes the first
+       and this treats whatever arrives as the second, so a feed still writing
+       block times is weaker here rather than broken. Either way it is one
+       node's word, which is why the opening and the sweep both take a second
+       account of the height from the confirmation backend. */
     while (end && (*end == ' ' || *end == '\t')) end++;
     if (!end || !*end || *end == '\n' || *end == '\r') {
         *why = "height file has no tip time";
@@ -481,7 +487,8 @@ static int replicate(const char *cmd, const char *path)
  * bar. An open refuses on anything but 1; only 0 retires. */
 static int funding_is_confirmed(const char *cmd, const pc_channel *ch,
                                 unsigned min_depth, const char **why,
-                                uint32_t since, uint32_t *height_out)
+                                uint32_t since, uint32_t *height_out,
+                                uint32_t *tip_out)
 {
     if (strlen(ch->funding_txid) != 64 || ch->funding_vout < 0) {
         *why = "funding outpoint is malformed";
@@ -549,8 +556,14 @@ static int funding_is_confirmed(const char *cmd, const pc_channel *ch,
 
     /* The height it reports is where to start looking next time. */
     unsigned long long at = 0;
-    if (height_out && confirm_field(buf, "height", &at) && at <= 0xffffffffULL)
-        *height_out = (uint32_t)at;
+    if (confirm_field(buf, "height", &at) && at && at <= 0xffffffffULL) {
+        if (height_out) *height_out = (uint32_t)at;
+        /* And the backend's own tip is one less than that height and the depth
+           together: a second account of how high the chain is, from whatever
+           the backend is connected to rather than from the height file's node. */
+        if (tip_out && depth && depth <= 0xffffffffULL && at + depth - 1 <= 0xffffffffULL)
+            *tip_out = (uint32_t)(at + depth - 1);
+    }
     return 1;
 }
 
@@ -664,15 +677,30 @@ static int do_sweep(const char *dir, const char *height_file, unsigned max_age,
            to lose, or if the locktime is near enough that waiting risks the
            refund becoming spendable first. Decided before the backend is asked,
            because what to do when the backend cannot answer depends on it. */
-        const int due = closed || (uint64_t)ch.locktime <= (uint64_t)height + margin;
+        /* Due by the height file. The backend may say the chain is higher,
+           which can only bring this forward, so it is recomputed below once
+           the backend has answered. */
+        int due = closed || (uint64_t)ch.locktime <= (uint64_t)height + margin;
 
         /* Ask the chain first, because what to do next depends on whether the
            funding output is still there rather than on what was sent. */
         if (confirm_cmd) {
-            uint32_t at = ch.funding_height;
+            uint32_t at = ch.funding_height, tip = 0;
             int ok = funding_is_confirmed(confirm_cmd, &ch, min_depth, &why,
-                                          sweep_since(&ch, height, window), &at);
+                                          sweep_since(&ch, height, window), &at, &tip);
             if (ok == 1 && at && at != ch.funding_height) ch.funding_height = at;
+            /* The same second witness the opening takes. A height file behind
+               the chain makes a due channel look like it has time left, which
+               is how the payment is lost at the locktime, and the backend has
+               just said how high its own chain is. Higher only, so a backend
+               behind the file cannot hold a channel back. */
+            if (ok == 1 && tip > height) {
+                if (!due && (uint64_t)ch.locktime <= (uint64_t)tip + margin) {
+                    printf("sweep    %s:%d the height file says %u and the "
+                           "backend's chain is at %u\n", txid, vout, height, tip);
+                    due = 1;
+                }
+            }
             if (ok < 0) {
                 /* Not knowing is a reason to try again, never a reason to
                    retire: the transaction is the payment. It is also no reason
@@ -921,10 +949,20 @@ static int handle_open(int fd, session *s, const pc_envelope *in,
     if (confirm_cmd) {
         const char *why = "funding is not confirmed";
         uint32_t at = s->ch.funding_height;
+        uint32_t tip = 0;
         if (funding_is_confirmed(confirm_cmd, &s->ch, min_depth, &why,
-                                 sweep_since(&s->ch, height, window), &at) != 1)
+                                 sweep_since(&s->ch, height, window), &at, &tip) != 1)
             return send_reject(fd, why), 0;
         if (at) s->ch.funding_height = at;
+        /* The slack was measured against the height file. The backend has just
+           said how high its own chain is, and the larger of the two is the one
+           to hold the locktime to: a backend that is ahead can only make this
+           stricter, and one that is behind changes nothing. */
+        if (tip > height && (uint64_t)s->ch.locktime <= (uint64_t)tip + slack) {
+            fprintf(stderr, "bob: the height file says %u and the confirm backend's "
+                            "chain is at %u\n", height, tip);
+            return send_reject(fd, "locktime too near"), 0;
+        }
         printf("funding  confirmed to at least %u blocks\n", min_depth);
     }
 
@@ -1188,7 +1226,7 @@ static void serve_connection(int fd, const char *wif, pc_chain chain,
                 const char *why = "";
                 if (funding_is_confirmed(confirm_cmd, &s.ch, 1, &why,
                                          sweep_since(&s.ch, height, window),
-                                         NULL) != 1)
+                                         NULL, NULL) != 1)
                     printf("WARNING  the funding output is gone: %s\n"
                            "         the transaction below cannot confirm\n", why);
             }

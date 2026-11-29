@@ -191,5 +191,44 @@ check "187 inputs, $(( $(wc -c < "$WORK/sized.hex") / 2 )) bytes, --sign-cmd: th
       "$(opens_and_pays "$((PORT + 5))")"
 grep -E '^alice:' "$WORK/alice.log" | head -1 | sed 's/^/      /'
 
+# From a fourth pass. Since 510ea3a the height file carries the tip's time and
+# its age is measured against that, which is the block's own timestamp: the
+# miner's to write, and dogecoin core takes one up to two hours ahead. A node
+# that stalls on a block dated ahead is believed until that date has passed and
+# --height-max-age more, 113 to 128 minutes after the block with the defaults,
+# and --min-slack is 100. The backend that confirms the funding is a second
+# account of the chain that bob already asks at every opening: it answers with
+# the funding's height and its depth, and its tip is one less than their sum.
+cat > "$WORK/confirm_at" <<'STUB'
+#!/usr/bin/env bash
+echo "unspent height $CONFIRM_HEIGHT depth $CONFIRM_DEPTH value 10000000000 koinu"
+STUB
+chmod +x "$WORK/confirm_at"
+opens_against() {   # port, the funding's height, its depth
+    CONFIRM_HEIGHT=$2 CONFIRM_DEPTH=$3 ./bob --wif "$BOB_WIF" --listen "127.0.0.1:$1" \
+          --confirm-cmd "$WORK/confirm_at" --min-depth 6 --min-slack 100 \
+          --height-file "$WORK/height" --once --price 5.0 > "$WORK/bob.log" 2>&1 &
+    BOB_PID=$!
+    for _ in $(seq 1 100); do grep -q "listening" "$WORK/bob.log" 2>/dev/null && break; sleep 0.1; done
+    ./alice --wif "$ALICE_WIF" --peer-pubkey "$BOB_PUB" --locktime "$LOCKTIME" \
+            --funding-tx "@$WORK/funding.hex" --connect "127.0.0.1:$1" \
+            --max 100.0 > "$WORK/alice.log" 2>&1 || true
+    stop
+    grep -q '^accepted' "$WORK/alice.log" && echo yes || echo no
+}
+echo "a height file behind the chain the confirm backend is on:"
+# the file is fresh and says the locktime is 200 blocks off
+printf '%s %s\n' $((LOCKTIME - 200)) "$(date +%s)" > "$WORK/height"
+check "control: the backend's tip is the file's height, opens" \
+      "$(opens_against "$((PORT + 6))" $((LOCKTIME - 220)) 21)"
+# the backend's tip is ten blocks past the locktime
+check "the backend's tip is past the locktime: refused" \
+      "$([ "$(opens_against "$((PORT + 7))" $((LOCKTIME - 10)) 21)" = no ] && echo yes || echo no)"
+grep -E '^alice:' "$WORK/alice.log" | head -1 | sed 's/^/      /'
+# and fifty short of it, which is inside the slack
+check "the backend's tip is inside the slack: refused" \
+      "$([ "$(opens_against "$((PORT + 8))" $((LOCKTIME - 70)) 21)" = no ] && echo yes || echo no)"
+grep -E '^alice:' "$WORK/alice.log" | head -1 | sed 's/^/      /'
+
 echo
 if [ "$fail" -eq 0 ]; then echo "review ok"; else echo "review: $fail of these do not hold"; exit 1; fi
