@@ -902,8 +902,18 @@ static int handle_open(int fd, session *s, const pc_envelope *in,
     r = pc_channel_open_accept(&s->ch, in->psbt_hex, in->tx_hex,
                                height, slack, &capacity);
     if (r != PC_OK) {
-        return send_reject(fd, r == PC_ERR_STATE ? "locktime too near"
-                                                 : "funding does not check out"), 0;
+        /* Two of these say something Alice can act on and the rest do not, so
+           they are named and the remainder collapses. "funding does not check
+           out" covers a funding that pays no channel of his, a psbt that will
+           not parse, a redeem that is not the one he computed: all of them mean
+           she built the wrong thing and none of them tell her which safely.
+           A funding too large to pay on is different. She can see it in the
+           transaction she already holds, it will be true of every retry, and
+           collapsing it sent her to look for a mistake she had not made. */
+        const char *why = "funding does not check out";
+        if (r == PC_ERR_STATE)             why = "locktime too near";
+        else if (r == PC_ERR_FUNDING_SIZE) why = pc_strerror(r);
+        return send_reject(fd, why), 0;
     }
 
     /* Everything above checked the funding against a transaction Alice sent.
