@@ -23,7 +23,7 @@ command -v python3 >/dev/null || { echo "SKIP: needs python3" >&2; exit 0; }
 
 WORK=$(mktemp -d)
 mkdir -p "$WORK/state"
-printf '1000\n' > "$WORK/height"
+printf '1000 %s\n' "$(date +%s)" > "$WORK/height"
 BOB_PID=
 trap 'rm -rf "$WORK"; [ -n "$BOB_PID" ] && kill "$BOB_PID" 2>/dev/null || true' EXIT
 

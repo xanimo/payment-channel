@@ -59,7 +59,7 @@ serve() {   # port, extra bob arguments...
 stop() { kill "$BOB_PID" 2>/dev/null || true; wait "$BOB_PID" 2>/dev/null || true; BOB_PID=; }
 
 echo "a channel that is due, and a backend that cannot answer:"
-printf '1000\n' > "$WORK/height"
+printf '1000 %s\n' "$(date +%s)" > "$WORK/height"
 serve "$PORT" --state "$WORK/state"
 ./alice --wif "$ALICE_WIF" --peer-pubkey "$BOB_PUB" --locktime "$LOCKTIME" \
         --funding-tx "@$WORK/funding.hex" --connect "127.0.0.1:$PORT" \
@@ -72,7 +72,7 @@ sweep() {
           --sweep-margin 50 > "$WORK/sweep.log" 2>&1 || true
 }
 cp "$WORK"/state/*.channel "$WORK/pristine"
-printf '%s\n' $((LOCKTIME - 10)) > "$WORK/height"       # ten blocks from the refund
+printf '%s %s\n' $((LOCKTIME - 10)) "$(date +%s)" > "$WORK/height"       # ten blocks from the refund
 echo ok > "$CONFIRM_ANSWER"; sweep
 check "control: the backend answers, the payment is broadcast" \
       "$([ -s "$SENT_LOG" ] && echo yes || echo no)"
@@ -89,7 +89,7 @@ MANY="${F:0:8}22"
 for i in $(seq 1 34); do MANY="$MANY$(printf '%02x' "$i")${F:12:80}"; done
 MANY="$MANY${F:92}"
 printf '%s' "$MANY" > "$WORK/many.hex"
-printf '1000\n' > "$WORK/height"
+printf '1000 %s\n' "$(date +%s)" > "$WORK/height"
 serve "$((PORT + 1))" --once
 ./alice --wif "$ALICE_WIF" --peer-pubkey "$BOB_PUB" --locktime "$LOCKTIME" \
         --funding-tx "@$WORK/many.hex" --connect "127.0.0.1:$((PORT + 1))" \
@@ -168,7 +168,7 @@ opens_and_pays() {   # port
     PAID=$(grep -q '^paid ' "$WORK/alice.log" && echo yes || echo no)
     [ "$OPENED" = no ] || [ "$PAID" = yes ] && echo yes || echo no
 }
-printf '1000\n' > "$WORK/height"
+printf '1000 %s\n' "$(date +%s)" > "$WORK/height"
 sized 185
 serve "$((PORT + 3))" --once
 check "control: 185 inputs, $(( $(wc -c < "$WORK/sized.hex") / 2 )) bytes, opens and is paid on" \

@@ -25,7 +25,7 @@ WORK=$(mktemp -d)
 BOB_PID=
 trap 'rm -rf "$WORK"; [ -n "$BOB_PID" ] && kill "$BOB_PID" 2>/dev/null || true' EXIT
 mkdir -p "$WORK/state"
-printf '1000\n' > "$WORK/height"
+printf '1000 %s\n' "$(date +%s)" > "$WORK/height"
 
 read -r ALICE_WIF ALICE_ADDR < <(./test/mkfunding --keys)
 read -r BOB_WIF   _          < <(./test/mkfunding --keys)
@@ -273,7 +273,7 @@ grep -q "approaching locktime" "$ALERT_LOG" \
     || { say "and the alert command fires" "$(cat "$ALERT_LOG")"; fail=1; }
 
 # a stale height feed is the emergency for a sweep: it alerts and refuses
-printf '1\n' > "$WORK/oldheight"; touch -d "1 hour ago" "$WORK/oldheight"
+printf '1 %s\n' "$(date +%s)" > "$WORK/oldheight"; touch -d "1 hour ago" "$WORK/oldheight"
 : > "$ALERT_LOG"
 ./bob --sweep --state "$WORK/state6" --height-file "$WORK/oldheight" \
       --height-max-age 60 --alert-cmd "$WORK/alert" > "$WORK/sweep7.log" 2>&1 || true

@@ -30,7 +30,7 @@ cat >> "$(dirname "$0")/sent.hex"
 echo "no reject"
 EOF
 chmod +x "$WORK/send"
-echo 1000 > "$WORK/height"
+printf '1000 %s\n' "$(date +%s)" > "$WORK/height"
 
 read -r ALICE_WIF ALICE_ADDR < <(./test/mkfunding --keys)
 read -r BOB_WIF   _          < <(./test/mkfunding --keys)

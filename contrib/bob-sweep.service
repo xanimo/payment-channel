@@ -40,7 +40,9 @@ User=bob
 Group=bob
 # --watch loops the pass; --warn-margin reports a channel before it is due;
 # --alert-cmd is run on anything an operator must not sit on. The height file is
-# written by whatever can see the chain (e.g. dogecoin-cli getblockcount).
+# written by whatever can see the chain, and it carries the tip's unix time
+# beside the height so a node that stopped hearing blocks reads as stale rather
+# than as current. see the feed loop in the README.
 ExecStart=/usr/local/bin/bob --sweep --watch 60 \
     --state /var/lib/payment-channel/channels \
     --height-file /var/lib/payment-channel/height.txt --height-max-age 600 \

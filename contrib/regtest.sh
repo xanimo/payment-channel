@@ -206,7 +206,7 @@ if [ -n "${KW:-}" ]; then
 
     confirm_bob() {
         rm -rf "$WORK/cstate"; mkdir -p "$WORK/cstate"
-        "${RPC[@]}" getblockcount > "$WORK/cheight"
+        printf '%s %s\n' "$("${RPC[@]}" getblockcount)" "$(date +%s)" > "$WORK/cheight"
         ./bob $NET --wif "$BOB_WIF" --listen "127.0.0.1:$((PORT + 2))" --once \
                    --min-slack 100 --height-file "$WORK/cheight" \
                    --state "$WORK/cstate" --confirm-cmd "$KWARGS" \
@@ -284,7 +284,7 @@ if [ -n "${KW:-}" ]; then
     "${RPC[@]}" generate 6 >/dev/null
     "${RPC[@]}" getrawtransaction "$B_TXID" > "$WORK/bfunding.hex"
     rm -rf "$WORK/cstate"; mkdir -p "$WORK/cstate"
-    "${RPC[@]}" getblockcount > "$WORK/cheight"
+    printf '%s %s\n' "$("${RPC[@]}" getblockcount)" "$(date +%s)" > "$WORK/cheight"
     ./bob $NET --wif "$BOB_WIF" --listen "127.0.0.1:$((PORT + 3))" --once \
                --min-slack 100 --height-file "$WORK/cheight" \
                --state "$WORK/cstate" --confirm-cmd "$KWARGS" \
@@ -324,7 +324,7 @@ if [ -n "${KW:-}" ]; then
     "${RPC[@]}" generate 6 >/dev/null
     "${RPC[@]}" getrawtransaction "$S_TXID" > "$WORK/sfunding.hex"
     rm -rf "$WORK/sstate"; mkdir -p "$WORK/sstate"
-    "${RPC[@]}" getblockcount > "$WORK/sheight"
+    printf '%s %s\n' "$("${RPC[@]}" getblockcount)" "$(date +%s)" > "$WORK/sheight"
 
     ./bob $NET --wif "$BOB_WIF" --listen "127.0.0.1:$((PORT + 4))" --once \
                --min-slack 100 --height-file "$WORK/sheight" \
@@ -388,7 +388,7 @@ if [ -n "${KW:-}" ]; then
 
     # once it confirms, the outpoint is spent and that is what closes it
     "${RPC[@]}" generate 1 >/dev/null
-    "${RPC[@]}" getblockcount > "$WORK/sheight"
+    printf '%s %s\n' "$("${RPC[@]}" getblockcount)" "$(date +%s)" > "$WORK/sheight"
     SWEEP 600 | grep -q "1 confirmed" \
         || { echo "FAIL: a confirmed close did not retire the channel" >&2; exit 1; }
     grep -q "^closed 1" "$WORK/sstate"/*.channel \

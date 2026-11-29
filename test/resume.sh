@@ -24,7 +24,7 @@ WORK=$(mktemp -d)
 BOB_PID=
 trap 'rm -rf "$WORK"; [ -n "$BOB_PID" ] && kill "$BOB_PID" 2>/dev/null || true' EXIT
 mkdir -p "$WORK/state"
-printf '1000\n' > "$WORK/height"
+printf '1000 %s\n' "$(date +%s)" > "$WORK/height"
 
 read -r ALICE_WIF ALICE_ADDR < <(./test/mkfunding --keys)
 read -r BOB_WIF   _          < <(./test/mkfunding --keys)

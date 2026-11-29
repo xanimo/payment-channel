@@ -79,7 +79,7 @@ grep -q "koinu held" "$WORK/bob2.log" \
 # confirm backend, so it broadcasts and retires, and check the replica updated.
 mkdir -p "$WORK/mirror2"
 printf '#!/usr/bin/env bash\nread -r _\necho sent\n' > "$WORK/send"; chmod +x "$WORK/send"
-printf '1000\n' > "$WORK/height"
+printf '1000 %s\n' "$(date +%s)" > "$WORK/height"
 ./bob --sweep --state "$WORK/state" --height-file "$WORK/height" \
       --broadcast-cmd "$WORK/send" --sweep-margin 400000 \
       --replicate-cmd "cp -t $WORK/mirror2" --metrics-file "$WORK/metrics" \

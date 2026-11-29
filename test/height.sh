@@ -33,7 +33,7 @@ CHANNEL=$(./alice --wif "$ALICE_WIF" --peer-pubkey "$BOB_PUB" \
 read -r FUNDING_HEX _ _ < <(./test/mkfunding "$CHANNEL" "$ALICE_ADDR" 100.0)
 printf '%s' "$FUNDING_HEX" > "$WORK/funding.hex"
 
-set_height() { printf '%s\n' "$1" > "$WORK/height"; }
+set_height() { printf '%s %s\n' "$1" "$(date +%s)" > "$WORK/height"; }
 
 # slack 100 against locktime 300000: room below 299900, none at or above it
 set_height 200000
@@ -91,6 +91,31 @@ if grep -qi "stale" "$WORK/alice-stale.log"; then
 else
     say "nothing updating the file: refused as stale" "accepted"; fail=1
 fi
+
+# A fresh file is not a current chain. The feed the README used rewrote this
+# every minute whatever the node answered, so a node that had lost its peers
+# wrote a stale height into a file with a brand new mtime and bob opened a
+# channel whose locktime had already passed on the network. The second field is
+# the tip's own time, and it is what the age is measured against now.
+expect_reject() {   # file contents, what to grep for, name
+    printf '%s' "$1" > "$WORK/height"
+    open_channel "$3"
+    if grep -qi "$2" "$WORK/alice-$3.log"; then say "$4" "yes"
+    else say "$4" "accepted"; fail=1; fi
+}
+expect_reject "200000
+" "no tip time" nohint "a height with no tip time: refused"
+expect_reject "200000 $(( $(date +%s) - 7200 ))
+" "stale" stalechain "a fresh file naming a two hour old tip: refused"
+expect_reject "200000 $(( $(date +%s) + 86400 ))
+" "future" futuretip "a tip dated tomorrow: refused"
+
+# and the shape the README now documents still opens
+set_height 200000
+open_channel current
+grep -qi "invoice\|accepted" "$WORK/alice-current.log" \
+    && say "a height beside a current tip time: opens" "yes" \
+    || { say "a height beside a current tip time: opens" "refused"; fail=1; }
 
 kill "$BOB_PID" 2>/dev/null || true
 wait "$BOB_PID" 2>/dev/null || true

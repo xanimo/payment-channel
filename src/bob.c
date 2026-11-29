@@ -245,12 +245,23 @@ static int send_reject(int fd, const char *why)
  * height into it, dogecoin-cli getblockcount or an spv wallet, and Bob reads it
  * without linking to any of them. Its age is what makes it trustworthy, so a
  * file nobody is updating is refused rather than believed. */
+/* Clock skew allowed between whatever writes the height file and this host,
+   when reading the tip time out of it. */
+#define PC_HEIGHT_SKEW_SEC 300
+
 static int read_height_file(const char *path, unsigned max_age,
                             uint32_t *out, const char **why)
 {
     struct stat sb;
     if (stat(path, &sb) != 0) { *why = "height file is missing"; return 0; }
 
+    /* The file's age is not the chain's age. The feed the README used rewrote
+       this every minute whatever the node answered, so a node that had lost
+       its peers produced a fresh file holding a stale height and Bob opened a
+       channel whose locktime had already passed on the network, invoiced on
+       it, and acked a payment no node would relay. The mtime check below still
+       catches a feed that died; the tip time further down is what catches a
+       feed that is alive and reporting a chain that is not moving. */
     time_t now = time(NULL);
     if (now > sb.st_mtime && (unsigned long)(now - sb.st_mtime) > max_age) {
         *why = "height file is stale";
@@ -271,8 +282,35 @@ static int read_height_file(const char *path, unsigned max_age,
         *why = "height file is not a height";
         return 0;
     }
-    while (end && (*end == '\n' || *end == '\r' || *end == ' ' || *end == '\t')) end++;
-    if (end && *end) { *why = "height file is not a height"; return 0; }
+    /* A second field, the unix time of the tip the height belongs to. Required:
+       without it there is no way to tell a chain that has stopped from one that
+       is keeping up, and the whole point of the age check is to tell them
+       apart. A feed that cannot supply it is a feed that cannot say whether its
+       node is current. */
+    while (end && (*end == ' ' || *end == '\t')) end++;
+    if (!end || !*end || *end == '\n' || *end == '\r') {
+        *why = "height file has no tip time";
+        return 0;
+    }
+    char *tend = NULL;
+    errno = 0;
+    unsigned long long tip = strtoull(end, &tend, 10);
+    if (errno || tend == end) { *why = "height file has no tip time"; return 0; }
+    while (tend && (*tend == '\n' || *tend == '\r' || *tend == ' ' || *tend == '\t')) tend++;
+    if (tend && *tend) { *why = "height file is not a height"; return 0; }
+
+    /* A tip dated in the future would never go stale, so it is refused rather
+       than trusted. The allowance is for clock skew between the feed's host
+       and this one, not for a chain that is ahead. */
+    if ((unsigned long long)now + PC_HEIGHT_SKEW_SEC < tip) {
+        *why = "height file tip time is in the future";
+        return 0;
+    }
+    if ((unsigned long long)now > tip
+        && (unsigned long long)now - tip > (unsigned long long)max_age) {
+        *why = "chain in the height file is stale";
+        return 0;
+    }
 
     *out = (uint32_t)v;
     return 1;
@@ -307,6 +345,7 @@ static int read_height_file(const char *path, unsigned max_age,
    cold backend that needs to sync headers is warmed out of band, which is what
    an on-disk header cache is for. */
 #define PC_CONFIRM_SECONDS 3
+
 
 /* "depth 12" or "value 100000000 koinu" out of that one line */
 static int confirm_field(const char *s, const char *key, unsigned long long *out)

@@ -101,11 +101,25 @@ expires while bob is holding a payment is one he loses.
 that height has to keep being true. `--height N` is correct once, so a process
 running for a day compares locktimes to a height a day old and the margin erodes
 silently until a channel whose locktime has already passed still looks like it
-has room. `--height-file PATH` is re-read for every channel and refused once
-nothing has updated it for `--height-max-age` seconds, 600 by default. anything
-that can see a chain writes a decimal height into it:
+has room. `--height-file PATH` is re-read for every channel. it holds two
+decimal fields, the height and the unix time of the tip that height belongs to,
+and it is refused once that tip is older than `--height-max-age` seconds, 600
+by default, or once nothing has rewritten the file for as long.
 
-    $ while :; do dogecoin-cli getblockcount > height.txt; sleep 60; done
+    $ while :; do
+          h=$(dogecoin-cli getblockcount)
+          t=$(dogecoin-cli getblockheader "$(dogecoin-cli getbestblockhash)" \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin)["time"])')
+          printf '%s %s\n' "$h" "$t" > height.txt
+          sleep 60
+      done
+
+the tip's time is the point. the loop this used to give wrote only the height
+and ran every minute whatever the node answered, so a node that had lost its
+peers produced a file with a brand new mtime holding a height the network had
+left behind, and bob opened a channel whose locktime had already passed,
+invoiced on it, and acked a payment no node would relay. a file's age says the
+feed is alive. the tip's age says the chain is.
 
 he refuses to run without it unless `--once` is given, which cannot outlive its
 own number.
