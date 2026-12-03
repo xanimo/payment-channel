@@ -157,7 +157,7 @@ static void usage(void)
     fprintf(stderr,
       "usage: bob --wif WIF|@FILE|- [--listen [HOST:]PORT] [--testnet|--regtest]\n"
       "           [--height N | --height-file PATH] [--height-max-age SEC]\n"
-      "           [--min-slack N] [--state DIR] [--price DOGE ...]\n"
+      "           [--min-slack N] [--pay-slack N] [--state DIR] [--price DOGE ...]\n"
       "           [--confirm-cmd CMD | --trust-peer] [--min-depth N]\n"
       "           [--broadcast-cmd CMD]\n"
       "           [--since-window N]\n"
@@ -176,6 +176,8 @@ static void usage(void)
       "  --height is the current chain height; Bob cannot see the chain and\n"
       "  refuses a channel whose locktime is not --min-slack blocks above it,\n"
       "  200 by default. see the README for why that number.\n"
+      "  --pay-slack is how near the locktime a payment is still taken, half\n"
+      "  of --min-slack by default and always below it.\n"
       "  --max-per-ip caps live connections per source address (0 disables).\n"
       "  --confirm-cmd is what checks the funding against a chain; without it\n"
       "  Alice need never have broadcast it. Required unless --trust-peer says\n"
@@ -1180,7 +1182,7 @@ static int handle_payment(int fd, session *s, const pc_envelope *in,
    nothing it does can touch another peer's session. */
 static void serve_connection(int fd, const char *wif, pc_chain chain,
                              const char *bob_pub, const char *bob_addr,
-                             uint32_t height, uint32_t slack,
+                             uint32_t height, uint32_t slack, uint32_t pay_slack,
                              const char *state_dir,
                              const char *height_file, unsigned height_max_age,
                              const char *confirm_cmd, unsigned min_depth,
@@ -1246,7 +1248,7 @@ static void serve_connection(int fd, const char *wif, pc_chain chain,
             if (!more && s.order < nprices)
                 fprintf(stderr, "order %d would exceed the channel\n", s.order + 1);
             alive = handle_payment(fd, &s, &in, wif, sign_cmd, replicate_cmd, more,
-                                   height, slack, height_file, height_max_age,
+                                   height, pay_slack, height_file, height_max_age,
                                    confirm_cmd, min_depth, window);
             /* Not fatal when nothing more is due: Alice still has a close
                to send, and Bob has the transaction she wants back. */
@@ -1371,7 +1373,8 @@ int main(int argc, char **argv)
        to be looking at different nodes, which the deployment in the README does
        not give: its feed runs dogecoin-cli against the operator's node and its
        --daemon points at a kwd behind the same one. This number holds there. */
-    uint32_t height = 0, slack = 200;
+    uint32_t height = 0, slack = 200, pay_slack = 0;
+    int pay_slack_set = 0;
     const char *state_dir = NULL, *height_file = NULL, *confirm_cmd = NULL;
     int trust_peer = 0;
     const char *broadcast_cmd = NULL;
@@ -1409,6 +1412,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--since-window")) { const char *v = NEXT(); window = v ? (unsigned)strtoul(v, NULL, 10) : 0; }
         else if (!strcmp(a, "--height-max-age")) { const char *v = NEXT(); height_max_age = v ? (unsigned)strtoul(v, NULL, 10) : 0; }
         else if (!strcmp(a, "--min-slack")) { const char *v = NEXT(); slack  = v ? (uint32_t)strtoul(v, NULL, 10) : 0; }
+        else if (!strcmp(a, "--pay-slack")) { const char *v = NEXT(); pay_slack = v ? (uint32_t)strtoul(v, NULL, 10) : 0; pay_slack_set = 1; }
         else if (!strcmp(a, "--max-per-ip")){ const char *v = NEXT(); max_per_ip = v ? (int)strtol(v, NULL, 10) : 0; }
         else if (!strcmp(a, "--testnet"))   chain = PC_CHAIN_TEST;
         else if (!strcmp(a, "--regtest"))   chain = PC_CHAIN_REGTEST;
@@ -1579,6 +1583,15 @@ int main(int argc, char **argv)
         }
     }
 
+    /* A payment needs room for the sweep to confirm it, which is less than an
+       opening needs. At or above min-slack a channel opens and takes nothing. */
+    if (!pay_slack_set) pay_slack = slack / 2;
+    if (pay_slack >= slack && slack) {
+        fprintf(stderr, "bob: --pay-slack %u has to be below --min-slack %u\n",
+                pay_slack, slack);
+        goto done;
+    }
+
     /* Same argument as --state, one field over. A number given once is correct
        once, and min-slack is checked against it at every open, so a long-lived
        Bob compares locktimes to a height as old as his uptime. --once cannot
@@ -1712,7 +1725,7 @@ int main(int argc, char **argv)
             alarm(0);              /* the parent's refresh timer is not the child's */
             limit_child();
             serve_connection(fd, wif, chain, bob_pub, bob_addr,
-                             height, slack, state_dir, height_file,
+                             height, slack, pay_slack, state_dir, height_file,
                              height_max_age, confirm_cmd, min_depth,
                              broadcast_cmd, window, sign_cmd, replicate_cmd,
                              prices, nprices);

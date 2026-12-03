@@ -99,10 +99,15 @@ blocks above it, 200 by default. alice can refund once the locktime passes, so a
 channel that expires while bob is holding a payment is one he loses.
 
 the same rule holds for every payment and not only the open: the height is read
-again each time, a payment inside the slack is refused and the session ended,
+again each time, a payment inside `--pay-slack` is refused and the session ended,
 and with `--confirm-cmd` the funding output is asked for again before bob
 countersigns. a funding transaction that is a coinbase is refused, since its
 output cannot be spent for 240 blocks and the slack is shorter than that.
+
+`--pay-slack` is half of `--min-slack` unless given, so 100, and bob does not
+start with it at or above `--min-slack`. the sweep skips a channel while its
+session is live and a session lasts an hour at most, which is about 60 blocks,
+so a payment taken at 100 leaves the sweep 40.
 
 200 is chosen against a height file naming a chain that has stopped. the most
 such a file is worth is the two hours consensus lets a block be dated ahead of

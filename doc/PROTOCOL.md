@@ -124,7 +124,7 @@ is rejected and the connection closed, so no message exists that renews the
 thirty seconds without being a payment.
 
 every payment is held to what the open was: bob reads the height again and
-refuses once the locktime is within `--min-slack` of it, and with a confirmation
+refuses once the locktime is within `--pay-slack` of it, and with a confirmation
 backend he asks again whether the funding output is unspent. a refused payment
 ends the session, which releases the channel to the sweep.
 

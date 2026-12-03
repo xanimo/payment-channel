@@ -75,6 +75,12 @@ case "$mode" in
               fi
               : > "$CONFIRM_ANSWER.asked"
               echo "unspent height 900 depth 100 value 10000000000 koinu"; exit 0 ;;
+  # the tip the backend reports moves to $arg between the open and the payment
+  tiplater) if [ -e "$CONFIRM_ANSWER.asked" ]; then
+              echo "unspent height 900 depth $((arg - 899)) value 10000000000 koinu"; exit 0
+            fi
+            : > "$CONFIRM_ANSWER.asked"
+            echo "unspent height 900 depth 100 value 10000000000 koinu"; exit 0 ;;
   hang)    sleep 120; exit 0 ;;
   broken)  echo "unspent but who knows"; exit 0 ;;
   crash)   exit 1 ;;
@@ -246,6 +252,42 @@ if grep -q "^invoice" "$WORK/bob7.log" && grep -q "^reject: funding is unconfirm
     say "funding spent after the open: payment refused" "yes"
 else
     say "funding spent after the open: payment refused" "ACKED"; fail=1
+fi
+
+# a payment has --pay-slack to clear and not --min-slack, half of it unless
+# given: 60 blocks short of the locktime is taken and 40 is not
+pay_at() {   # tip at the payment, port, name
+    answer tiplater "$1"
+    rm -f "$WORK/answer.asked"
+    mkdir -p "$WORK/state-$3"
+    ./bob --wif "$BOB_WIF" --listen "127.0.0.1:$2" --once --min-slack 100 \
+          --height-file "$WORK/height" --state "$WORK/state-$3" \
+          --confirm-cmd "$WORK/confirm --node stub" --min-depth 6 \
+          --price 5.0 > "$WORK/bob-$3.log" 2>&1 &
+    local b=$!
+    for _ in $(seq 1 100); do grep -q listening "$WORK/bob-$3.log" 2>/dev/null && break; sleep 0.1; done
+    ./alice --wif "$ALICE_WIF" --peer-pubkey "$BOB_PUB" --locktime "$LOCKTIME" \
+            --funding-tx "@$WORK/funding.hex" --connect "127.0.0.1:$2" \
+            --max 100.0 > "$WORK/alice-$3.log" 2>&1 || true
+    kill "$b" 2>/dev/null || true; wait "$b" 2>/dev/null || true
+}
+pay_at $((LOCKTIME - 60)) $((PORT + 11)) pay60
+if grep -q "^paid  .*held" "$WORK/bob-pay60.log"; then
+    say "payment 60 blocks from the locktime, pay-slack 50: taken" "yes"
+else
+    say "payment 60 blocks from the locktime, pay-slack 50: taken" "refused"; fail=1
+fi
+pay_at $((LOCKTIME - 40)) $((PORT + 12)) pay40
+if grep -q "^reject: locktime too near" "$WORK/bob-pay40.log" && ! grep -q "^paid  .*held" "$WORK/bob-pay40.log"; then
+    say "payment 40 blocks from the locktime: refused" "yes"
+else
+    say "payment 40 blocks from the locktime: refused" "ACKED"; fail=1
+fi
+if ./bob --wif "$BOB_WIF" --listen "127.0.0.1:$((PORT + 13))" --once --trust-peer \
+         --height 1000 --min-slack 100 --pay-slack 100 --price 5.0 >/dev/null 2>&1; then
+    say "--pay-slack at --min-slack: refused" "started"; fail=1
+else
+    say "--pay-slack at --min-slack: refused" "yes"
 fi
 answer unspent 100
 
