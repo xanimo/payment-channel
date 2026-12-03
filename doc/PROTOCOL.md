@@ -117,6 +117,17 @@ merchant waiting on a customer who is deciding. the deadline covers a whole line
 rather than one read, so a peer sending a byte at a time cannot hold a
 connection open by staying under it.
 
+a connection has sixty seconds in total to open a channel and a session an hour
+after that, whatever is sent in between. `request` is answered once and only
+before the open. a second one, a second `open` or a message bob does not expect
+is rejected and the connection closed, so no message exists that renews the
+thirty seconds without being a payment.
+
+every payment is held to what the open was: bob reads the height again and
+refuses once the locktime is within `--min-slack` of it, and with a confirmation
+backend he asks again whether the funding output is unspent. a refused payment
+ends the session, which releases the channel to the sweep.
+
 ## refund
 
 if bob stops responding, alice waits for the locktime and spends the funding

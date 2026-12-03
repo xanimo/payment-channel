@@ -98,6 +98,12 @@ to him, and he refuses a channel whose locktime is not at least `--min-slack`
 blocks above it, 200 by default. alice can refund once the locktime passes, so a
 channel that expires while bob is holding a payment is one he loses.
 
+the same rule holds for every payment and not only the open: the height is read
+again each time, a payment inside the slack is refused and the session ended,
+and with `--confirm-cmd` the funding output is asked for again before bob
+countersigns. a funding transaction that is a coinbase is refused, since its
+output cannot be spent for 240 blocks and the slack is shorter than that.
+
 200 is chosen against a height file naming a chain that has stopped. the most
 such a file is worth is the two hours consensus lets a block be dated ahead of
 the clock plus `--height-max-age`, about 130 blocks at a block a minute, so a

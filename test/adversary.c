@@ -40,7 +40,7 @@ static void usage(void)
     fprintf(stderr,
       "usage: adversary --wif WIF --peer-pubkey HEX --locktime N\n"
       "                 --funding-tx HEX|@FILE --connect [HOST:]PORT\n"
-      "                 --case reopen|payment-before-open\n");
+      "                 --case reopen|payment-before-open|request-twice|keepalive\n");
 }
 
 int main(int argc, char **argv)
@@ -102,6 +102,39 @@ int main(int argc, char **argv)
     uint64_t capacity = 0;
     if (pc_tx_find_channel_output(&ch, funding_tx, txid, &vout, &capacity) != PC_OK) goto done;
     if (pc_channel_set_funding(&ch, txid, vout, capacity) != PC_OK) goto done;
+
+    /* a second request: answering each one held the slot for as long as they
+       kept coming. The reject has to be the last thing on the socket. */
+    if (!strcmp(which, "request-twice") || !strcmp(which, "keepalive")) {
+        if (!strcmp(which, "keepalive")) {
+            if (pc_channel_open_create(&ch, funding_tx, &open_psbt) != PC_OK) goto done;
+            memset(&out, 0, sizeof(out));
+            out.type = PC_MSG_OPEN;
+            snprintf(out.ref, sizeof(out.ref), "%s", txid);
+            out.vout = vout;
+            out.to_bob_koinu = locktime;
+            snprintf(out.psbt_hex, sizeof(out.psbt_hex), "%s", open_psbt);
+            snprintf(out.tx_hex, sizeof(out.tx_hex), "%s", funding_tx);
+            if (!pc_wire_send(fd, &out)) goto done;
+            if (pc_wire_recv(fd, &in) != 1 || in.type != PC_MSG_ACCEPT) goto done;
+            if (pc_wire_recv(fd, &in) != 1 || in.type != PC_MSG_INVOICE) goto done;
+        }
+        memset(&out, 0, sizeof(out));
+        out.type = PC_MSG_REQUEST;
+        snprintf(out.psbt_hex, sizeof(out.psbt_hex), "01");
+        if (!pc_wire_send(fd, &out)) goto done;
+        if (pc_wire_recv(fd, &in) != 1 || in.type != PC_MSG_REJECT) {
+            fprintf(stderr, "adversary: a repeated request was answered\n");
+            goto done;
+        }
+        if (pc_wire_recv(fd, &in) == 1) {
+            fprintf(stderr, "adversary: the session outlived the reject\n");
+            goto done;
+        }
+        printf("rejected: %s\n", in.addr);
+        rc = 0;
+        goto done;
+    }
 
     /* a payment before any open at all */
     if (!strcmp(which, "payment-before-open")) {

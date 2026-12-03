@@ -62,7 +62,7 @@ grep -q "closing transaction" "$WORK/alice.log" || {
 # Bob's refusals live in his dispatch loop, so only a peer that misbehaves can
 # reach them. test/adversary is that peer: it opens honestly, then does one
 # wrong thing and asserts the answer is a reject rather than a dead socket.
-for CASE in reopen payment-before-open; do
+for CASE in reopen payment-before-open request-twice keepalive; do
     ./bob --wif "$BOB_WIF" --listen "127.0.0.1:$PORT" --trust-peer --once \
           --height 1000 --min-slack 100 \
           --price 5.0 > "$WORK/bob-$CASE.log" 2>&1 &

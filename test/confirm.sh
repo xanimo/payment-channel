@@ -61,7 +61,7 @@ cat > "$WORK/confirm" <<'STUB'
 [ "$3" = "--watch" ] && [ "$5" = "--outpoint" ] || { echo "bad argv" >&2; exit 1; }
 # --since is appended only when --since-window asked for it, because it needs a
 # filter cache and a backend without one rejects it as an unknown option
-printf '%s\n' "${7:-none} ${8:-}" > "$SINCE_SEEN"
+printf '%s\n' "${7:-none} ${8:-}" >> "$SINCE_SEEN"
 read -r mode arg < "$CONFIRM_ANSWER"
 case "$mode" in
   unspent) echo "unspent height 900 depth $arg value 10000000000 koinu"; exit 0 ;;
@@ -69,6 +69,12 @@ case "$mode" in
   notfound) echo "not found (unconfirmed or already spent)"; exit 3 ;;
   unscanned) echo "not seen in the range asked for"; exit 4 ;;
   usage)   echo "kw: --daemon needs --since HEIGHT" >&2; exit 2 ;;
+  # there at the open, spent by the time the payment asks
+  spentlater) if [ -e "$CONFIRM_ANSWER.asked" ]; then
+                echo "not found (unconfirmed or already spent)"; exit 3
+              fi
+              : > "$CONFIRM_ANSWER.asked"
+              echo "unspent height 900 depth 100 value 10000000000 koinu"; exit 0 ;;
   hang)    sleep 120; exit 0 ;;
   broken)  echo "unspent but who knows"; exit 0 ;;
   crash)   exit 1 ;;
@@ -210,12 +216,38 @@ for _ in $(seq 1 100); do grep -q listening "$WORK/bob2.log" 2>/dev/null && brea
         --max 100.0 > "$WORK/alice-since.log" 2>&1 || true
 kill "$B2" 2>/dev/null || true; wait "$B2" 2>/dev/null || true
 # height file says 1000, window 400, so it should ask from 600
-grep -q "^--since 600" "$SINCE_SEEN" \
+head -1 "$SINCE_SEEN" | grep -q "^--since 600" \
     && say "with a window it asks from height minus it" "yes" \
     || { say "with a window it asks from height minus it" "$(cat "$SINCE_SEEN")"; fail=1; }
+# the payment asks again, from where the open found the funding
+sed -n 2p "$SINCE_SEEN" | grep -q "^--since 900" \
+    && say "and each payment asks the chain again" "yes" \
+    || { say "and each payment asks the chain again" "$(cat "$SINCE_SEEN")"; fail=1; }
 grep -q "^fheight 900" "$WORK/state2"/*.channel 2>/dev/null \
     && say "and records where the funding was found" "yes" \
     || { say "and records where the funding was found" "$(grep -h '^fheight' "$WORK/state2"/*.channel 2>/dev/null)"; fail=1; }
+
+# the funding is spent between the open and the payment, which is what a
+# refund at the locktime does to a session that was kept open past it
+answer spentlater
+rm -f "$WORK/answer.asked"
+mkdir -p "$WORK/state7"
+./bob --wif "$BOB_WIF" --listen "127.0.0.1:$((PORT + 7))" --once --min-slack 100 \
+      --height-file "$WORK/height" --state "$WORK/state7" \
+      --confirm-cmd "$WORK/confirm --node stub" --min-depth 6 \
+      --price 5.0 > "$WORK/bob7.log" 2>&1 &
+B7=$!
+for _ in $(seq 1 100); do grep -q listening "$WORK/bob7.log" 2>/dev/null && break; sleep 0.1; done
+./alice --wif "$ALICE_WIF" --peer-pubkey "$BOB_PUB" --locktime "$LOCKTIME" \
+        --funding-tx "@$WORK/funding.hex" --connect "127.0.0.1:$((PORT + 7))" \
+        --max 100.0 > "$WORK/alice-spentlater.log" 2>&1 || true
+kill "$B7" 2>/dev/null || true; wait "$B7" 2>/dev/null || true
+if grep -q "^invoice" "$WORK/bob7.log" && grep -q "^reject: funding is unconfirmed or spent" "$WORK/bob7.log" && ! grep -q "^paid  .*held" "$WORK/bob7.log"; then
+    say "funding spent after the open: payment refused" "yes"
+else
+    say "funding spent after the open: payment refused" "ACKED"; fail=1
+fi
+answer unspent 100
 
 # A backend path with a space in it. Splitting on whitespace alone made this
 # unreachable: the operator could not name the program at all, and it failed

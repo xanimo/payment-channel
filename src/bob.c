@@ -1063,12 +1063,35 @@ static int send_invoice(int fd, session *s, const char *bob_addr,
 /* [6][G] A payment counts only once Bob has read what he signed. */
 static int handle_payment(int fd, session *s, const pc_envelope *in,
                           const char *wif, const char *sign_cmd,
-                          const char *replicate_cmd, int more_to_come)
+                          const char *replicate_cmd, int more_to_come,
+                          uint32_t height, uint32_t slack,
+                          const char *height_file, unsigned height_max_age,
+                          const char *confirm_cmd, unsigned min_depth,
+                          unsigned window)
 {
     if (strcmp(in->ref, s->ch.funding_txid) != 0)
         return send_reject(fd, "wrong funding"), 0;
     if (in->to_bob_koinu != s->owed)
         return send_reject(fd, "not the invoiced amount"), 0;
+
+    /* What the open checked is checked again here: the chain has moved since,
+       and an ack for a payment the refund can outrun is goods given away. */
+    if (height_file) {
+        const char *why = "height file";
+        if (!read_height_file(height_file, height_max_age, &height, &why))
+            return send_reject(fd, why), 0;
+    }
+    if ((uint64_t)s->ch.locktime <= (uint64_t)height + slack)
+        return send_reject(fd, "locktime too near"), 0;
+    if (confirm_cmd) {
+        const char *why = "funding is not confirmed";
+        uint32_t tip = 0;
+        if (funding_is_confirmed(confirm_cmd, &s->ch, min_depth, &why,
+                                 sweep_since(&s->ch, height, window), NULL, &tip) != 1)
+            return send_reject(fd, why), 0;
+        if (tip > height && (uint64_t)s->ch.locktime <= (uint64_t)tip + slack)
+            return send_reject(fd, "locktime too near"), 0;
+    }
 
     /* Sign first, then read it. Bob's signature is added, then the transaction
        is assembled and re-checked before anything is answered, and assembling it
@@ -1148,6 +1171,11 @@ static int handle_payment(int fd, session *s, const pc_envelope *in,
     return pc_wire_send(fd, &out);
 }
 
+/* Total lifetime of a connection before it opens a channel, and of a session
+   after. The wire deadline is per message and any valid line renews it. */
+#define PC_PREOPEN_SEC     60
+#define PC_SESSION_MAX_SEC 3600
+
 /* One connection, start to finish. Runs in a child, so its state is its own and
    nothing it does can touch another peer's session. */
 static void serve_connection(int fd, const char *wif, pc_chain chain,
@@ -1167,15 +1195,27 @@ static void serve_connection(int fd, const char *wif, pc_chain chain,
     pc_state_disable(&s.st);
 
     pc_envelope in, out;
-    int alive = 1, opened = 0, sent = 0;
+    int alive = 1, opened = 0, sent = 0, requested = 0;
+    /* A total, not a per-message, limit: a stranger gets a minute to open and a
+       session an hour, whatever it sends in between. */
+    time_t until = time(NULL) + PC_PREOPEN_SEC;
     /* After the first message this peer is a session rather than a stranger, so
        it may think between messages for the deadline doc/PROTOCOL.md gives it.
        Until then it is held to the per-read budget. */
     int established = 0;
     while (alive && pc_wire_recv_session(fd, &in, established) == 1) {
         established = 1;
+        if (time(NULL) >= until) { send_reject(fd, "session too long"); break; }
         switch (in.type) {
         case PC_MSG_REQUEST:                      /* [1][2] */
+            /* Once, and only before the open. Answering every one let a peer
+               hold the slot, and the channel's lock, for as long as it liked. */
+            if (requested || opened) {
+                send_reject(fd, "unexpected message");
+                alive = 0;
+                break;
+            }
+            requested = 1;
             memset(&out, 0, sizeof(out));
             out.type = PC_MSG_ANNOUNCE;
             snprintf(out.psbt_hex, sizeof(out.psbt_hex), "%s", bob_pub);
@@ -1186,12 +1226,13 @@ static void serve_connection(int fd, const char *wif, pc_chain chain,
         case PC_MSG_OPEN:                         /* [3][4] */
             /* a second one resets the channel and the amount paid while the
                order count and the held transaction survive from the first */
-            if (opened) { alive = send_reject(fd, "channel already open"); break; }
+            if (opened) { send_reject(fd, "channel already open"); alive = 0; break; }
             alive = handle_open(fd, &s, &in, wif, chain, bob_pub, height, slack,
                                 state_dir, height_file, height_max_age,
                                 confirm_cmd, min_depth, window);
             if (alive) {
                 opened = 1;
+                until = time(NULL) + PC_SESSION_MAX_SEC;
                 if (!send_invoice(fd, &s, bob_addr, prices, nprices)) {
                     send_reject(fd, "nothing to invoice");
                     alive = 0;
@@ -1204,7 +1245,9 @@ static void serve_connection(int fd, const char *wif, pc_chain chain,
             int more = invoice_due(&s, prices, nprices, NULL);
             if (!more && s.order < nprices)
                 fprintf(stderr, "order %d would exceed the channel\n", s.order + 1);
-            alive = handle_payment(fd, &s, &in, wif, sign_cmd, replicate_cmd, more);
+            alive = handle_payment(fd, &s, &in, wif, sign_cmd, replicate_cmd, more,
+                                   height, slack, height_file, height_max_age,
+                                   confirm_cmd, min_depth, window);
             /* Not fatal when nothing more is due: Alice still has a close
                to send, and Bob has the transaction she wants back. */
             if (alive && more)
@@ -1252,7 +1295,8 @@ static void serve_connection(int fd, const char *wif, pc_chain chain,
             break;
 
         default:
-            alive = send_reject(fd, "unexpected message");
+            send_reject(fd, "unexpected message");
+            alive = 0;
             break;
         }
     }
