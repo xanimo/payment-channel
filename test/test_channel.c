@@ -1347,6 +1347,13 @@ int main(void)
                              &back) != PC_OK, "a repeated key is refused");
     CHECK(pc_envelope_decode("{\"type\":\"ack\",\"to_bob\":-1,\"psbt\":\"01\"}",
                              &back) != PC_OK, "a negative amount is refused");
+    CHECK(pc_envelope_decode("{\"type\":\"ack\",\"to_bob\":\v-1,\"psbt\":\"01\"}",
+                             &back) != PC_OK, "a negative amount behind a vertical tab is refused");
+    /* version, one input with a null prevout, empty script, sequence, no outputs */
+    CHECK(pc_tx_funding_signable("01000000" "01"
+              "0000000000000000000000000000000000000000000000000000000000000000"
+              "ffffffff" "00" "ffffffff" "00" "00000000") != PC_OK,
+          "a coinbase is not a funding");
     CHECK(pc_envelope_decode("{\"type\":\"ack\",\"to_bob\":12x,\"psbt\":\"01\"}",
                              &back) != PC_OK, "a bad amount terminator is refused");
 

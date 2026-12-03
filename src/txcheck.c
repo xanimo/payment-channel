@@ -411,6 +411,14 @@ pc_result pc_tx_funding_signable(const char *raw_tx_hex)
         rd_u(&r, 4);
         uint64_t nin = rd_varint(&r);
         if (!r.bad && nin > 0) rc = PC_OK;
+        /* A coinbase output is unspendable for longer than the slack asks a
+           locktime to be away, so the refund and the close would mature
+           together. Null prevout: 32 zero bytes and index 0xffffffff. */
+        if (rc == PC_OK && nin == 1 && r.off + 36 <= r.len) {
+            static const unsigned char null_out[36] = {
+                [32] = 0xff, [33] = 0xff, [34] = 0xff, [35] = 0xff };
+            if (memcmp(buf + r.off, null_out, 36) == 0) rc = PC_ERR_ARG;
+        }
     }
     free(buf);
     return rc;

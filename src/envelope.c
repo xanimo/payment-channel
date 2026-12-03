@@ -234,7 +234,8 @@ pc_result pc_envelope_decode(const char *json, pc_envelope *env)
     if (ap) {
         /* strtoull negates a leading minus and reports success, so "-1" would
            arrive as UINT64_MAX and walk through every amount guard downstream */
-        if (*ap == '-' || *ap == '+') return PC_ERR_ARG;
+        /* a digit, nothing else: strtoull also skips \v and \f before a sign */
+        if (*ap < '0' || *ap > '9') return PC_ERR_ARG;
         errno = 0;
         char *end = NULL;
         unsigned long long v = strtoull(ap, &end, 10);
